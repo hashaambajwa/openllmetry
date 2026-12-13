@@ -425,3 +425,50 @@ class TestGeneratedExperimentSlug:
         assert re.fullmatch(r"exp-[a-z0-9]{11}", slug), slug
         assert experiment._init_experiment.call_args.args[0] == slug
         assert experiment._create_task.call_args.kwargs["experiment_slug"] == slug
+
+
+class TestGithubExperiment:
+    @pytest.mark.anyio(backends=["asyncio"])
+    @pytest.mark.parametrize(
+        "event, repository, ref, error",
+        [
+            ("push", "org/repo", "refs/heads/main", "pull_request workflow"),
+            ("pull_request", "", "refs/pull/42/merge", "GITHUB_REPOSITORY"),
+            ("pull_request", "org/repo", "refs/heads/main", "GITHUB_REF"),
+        ],
+    )
+    async def test_invalid_context_skips_dataset_and_task(self, experiment, monkeypatch, event, repository, ref, error):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+        monkeypatch.setenv("GITHUB_REF", ref)
+        experiment._datasets.get_version_jsonl = Mock(return_value='{"columns":{}}\n{"input":"hello"}')
+        task = AsyncMock(return_value={"output": "world"})
+
+        with pytest.raises(RuntimeError, match=error):
+            await experiment.run(task, evaluators=[], dataset_slug="questions", dataset_version="v1")
+
+        task.assert_not_awaited()
+        experiment._datasets.get_version_jsonl.assert_not_called()
+        experiment._http_client.post.assert_not_called()
+
+    @pytest.mark.anyio(backends=["asyncio"])
+    async def test_pull_request_submits_task_results(self, experiment, monkeypatch):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "org/repo")
+        monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+        monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.example.com")
+        experiment._datasets.get_version_jsonl = Mock(return_value='{"columns":{}}\n{"input":"hello"}')
+        experiment._http_client.post.return_value = {
+            "experiment_id": "exp-1", "experiment_slug": "test-experiment", "run_id": "run-1"
+        }
+        task = AsyncMock(return_value={"output": "world"})
+
+        await experiment.run(task, evaluators=[], dataset_slug="questions", dataset_version="v1")
+
+        task.assert_awaited_once_with({"input": "hello"})
+        path, body = experiment._http_client.post.call_args.args
+        assert path == "/experiments/run-in-github"
+        assert body["github_context"]["pr_url"] == "https://github.example.com/org/repo/pull/42"
+        assert body["task_results"] == [{"input": {"input": "hello"}, "output": {"output": "world"}}]

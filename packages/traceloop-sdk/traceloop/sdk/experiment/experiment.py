@@ -311,19 +311,7 @@ class Experiment:
                 "To run experiments locally, use the run() method instead."
             )
 
-        if not experiment_slug:
-            experiment_slug = self._experiment_slug or "exp-" + _EXPERIMENT_SLUG_CUID.generate()
-        self._last_experiment_slug = experiment_slug
-
-        # Fetch dataset rows
-        rows = []
-        if dataset_slug and dataset_version:
-            jsonl_data = self._datasets.get_version_jsonl(dataset_slug, dataset_version)
-            rows = self._parse_jsonl_to_rows(jsonl_data)
-
-        task_results = await self._execute_tasks(rows, task, evaluators)
-
-        # Construct GitHub context
+        # Validate the workflow before fetching data or running user code.
         repository = os.getenv("GITHUB_REPOSITORY")
         server_url = os.getenv("GITHUB_SERVER_URL", "https://github.com")
         github_event_name = os.getenv("GITHUB_EVENT_NAME", "")
@@ -356,6 +344,18 @@ class Experiment:
             commit_hash=os.getenv("GITHUB_SHA", ""),
             actor=os.getenv("GITHUB_ACTOR", ""),
         )
+
+        if not experiment_slug:
+            experiment_slug = self._experiment_slug or "exp-" + _EXPERIMENT_SLUG_CUID.generate()
+        self._last_experiment_slug = experiment_slug
+
+        # Fetch dataset rows
+        rows = []
+        if dataset_slug and dataset_version:
+            jsonl_data = self._datasets.get_version_jsonl(dataset_slug, dataset_version)
+            rows = self._parse_jsonl_to_rows(jsonl_data)
+
+        task_results = await self._execute_tasks(rows, task, evaluators)
 
         experiment_metadata = dict(
             experiment_metadata or {},
