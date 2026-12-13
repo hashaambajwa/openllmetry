@@ -1,7 +1,7 @@
 import csv
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, Iterable, List, Optional, cast
 
 try:
     import pandas as pd
@@ -163,10 +163,10 @@ class Datasets:
             if reader.fieldnames is None:
                 raise ValueError("CSV file has no headers")
 
-            for field_name in reader.fieldnames:
+            for field_slug, field_name in self._column_names_by_slug(reader.fieldnames).items():
                 columns_definition.append(
                     ColumnDefinition(
-                        slug=self._slugify(field_name),
+                        slug=field_slug,
                         name=field_name,
                         type=ColumnType.STRING,
                     )
@@ -205,7 +205,7 @@ class Datasets:
 
         # Create column definitions from DataFrame
         columns_definition: List[ColumnDefinition] = []
-        for col_name in df.columns:
+        for col_slug, col_name in self._column_names_by_slug(df.columns).items():
             dtype = df[col_name].dtype
             if pd.api.types.is_bool_dtype(dtype):
                 col_type = ColumnType.BOOLEAN
@@ -216,7 +216,7 @@ class Datasets:
 
             columns_definition.append(
                 ColumnDefinition(
-                    slug=self._slugify(col_name), name=col_name, type=col_type
+                    slug=col_slug, name=col_name, type=col_type
                 )
             )
 
@@ -313,6 +313,18 @@ class Datasets:
             raise Exception("Failed to create dataset")
 
         return CreateDatasetResponse(**result)
+
+    def _column_names_by_slug(self, names: Iterable[str]) -> Dict[str, str]:
+        """Reject collisions before building row dictionaries that would overwrite values."""
+        by_slug: Dict[str, str] = {}
+        for name in names:
+            slug = self._slugify(name)
+            if slug in by_slug:
+                raise ValueError(
+                    f"Columns {by_slug[slug]!r} and {name!r} both map to slug {slug!r}"
+                )
+            by_slug[slug] = name
+        return by_slug
 
     def _slugify(self, name: str) -> str:
         """Slugify a name"""

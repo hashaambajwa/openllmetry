@@ -1,6 +1,7 @@
 import pytest
 import tempfile
 import os
+from unittest.mock import patch
 
 try:
     import pandas as pd
@@ -137,3 +138,21 @@ def test_create_dataset_from_dataframe_with_duplicate_slug(datasets):
         or "409" in error_msg
         or "already exists" in error_msg.lower()
     )
+
+
+@pytest.mark.parametrize("source", ["csv", "dataframe"])
+@pytest.mark.parametrize("second", ["Model Score", "model_score"])
+def test_import_rejects_colliding_column_slugs(datasets, tmp_path, source, second):
+    with patch.object(datasets, "_create_dataset") as create:
+        with pytest.raises(ValueError, match="model-score") as exc:
+            if source == "csv":
+                path = tmp_path / "scores.csv"
+                path.write_text(f"Model Score,{second}\n0.2,0.9\n", encoding="utf-8")
+                datasets.from_csv(str(path), slug="scores")
+            else:
+                df = pd.DataFrame([[0.2, 0.9]], columns=["Model Score", second])
+                datasets.from_dataframe(df, slug="scores")
+
+    assert "Model Score" in str(exc.value)
+    assert second in str(exc.value)
+    create.assert_not_called()
